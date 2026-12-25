@@ -20,6 +20,7 @@ import (
 const (
 	maxMessageSize = 4000
 	sendBufferSize = 64
+	databaseTimeout = 5 * time.Second
 )
 
 type WebSocketHandler struct {
@@ -43,12 +44,12 @@ type MessageEvent struct {
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
+	// Gorilla's default same-origin policy is retained.
 }
 
 // Authenticate the user using JWT.
 func (h *WebSocketHandler) authenticate(tokenString string) (*models.Claims, error) {
 	claims := &models.Claims{}
-
 	token, err := jwt.ParseWithClaims(
 		tokenString,
 		claims,
@@ -60,29 +61,21 @@ func (h *WebSocketHandler) authenticate(tokenString string) (*models.Claims, err
 		},
 		jwt.WithValidMethods([]string{"HS256"}),
 	)
-
 	if err != nil || token == nil || !token.Valid {
 		return nil, errors.New("invalid token")
 	}
-
 	if claims.UserID <= 0 {
 		return nil, errors.New("invalid user ID")
 	}
-
 	return claims, nil
 }
 
 // Establish WebSocket connection.
 func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	tokenString := r.URL.Query().Get("token")
-
-	roomID, err := strconv.ParseInt(
-		r.URL.Query().Get("room_id"), 10, 64,
-	)
-
+	roomID, err := strconv.ParseInt(r.URL.Query().Get("room_id"), 10, 64)
 	if tokenString == "" || err != nil || roomID <= 0 {
-		http.Error(w, "Valid token and room_id required",
-			http.StatusBadRequest)
+		http.Error(w, "Valid token and room_id required", http.StatusBadRequest)
 		return
 	}
 
@@ -92,26 +85,24 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var isMember bool
+	ctx, cancel := context.WithTimeout(r.Context(), databaseTimeout)
+	defer cancel()
 
+	var isMember bool
 	err = h.DB.QueryRow(
-		r.Context(),
+		ctx,
 		`SELECT EXISTS (
 			SELECT 1 FROM memberships
 			WHERE room_id = $1 AND user_id = $2
 		)`,
 		roomID, claims.UserID,
 	).Scan(&isMember)
-
 	if err != nil {
-		http.Error(w, "Could not verify room membership",
-			http.StatusInternalServerError)
+		http.Error(w, "Could not verify room membership", http.StatusInternalServerError)
 		return
 	}
-
 	if !isMember {
-		http.Error(w, "You are not a member of this room",
-			http.StatusForbidden)
+		http.Error(w, "You are not a member of this room", http.StatusForbidden)
 		return
 	}
 
@@ -127,11 +118,8 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		UserID: claims.UserID,
 		Hub:    h.Hub,
 	}
-
 	h.Hub.Register(client)
-
 	go h.writePump(client)
-
 	h.readPump(client)
 }
 
@@ -143,15 +131,9 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 	}()
 
 	client.Conn.SetReadLimit(maxMessageSize)
-
-	client.Conn.SetReadDeadline(
-		time.Now().Add(60 * time.Second),
-	)
-
+	client.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	client.Conn.SetPongHandler(func(string) error {
-		client.Conn.SetReadDeadline(
-			time.Now().Add(60 * time.Second),
-		)
+		client.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
 
@@ -160,50 +142,44 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 		if err != nil {
 			break
 		}
-
 		if messageType != websocket.TextMessage {
 			continue
 		}
 
 		var input IncomingMessage
-
 		if err := json.Unmarshal(data, &input); err != nil {
 			continue
 		}
-
 		input.Content = strings.TrimSpace(input.Content)
-
 		if input.Content == "" || len(input.Content) > maxMessageSize {
 			continue
 		}
 
-		// Check that the user is still a room member.
+		// Bound each database operation so a stalled database cannot block
+		// this WebSocket reader indefinitely.
+		ctx, cancel := context.WithTimeout(context.Background(), databaseTimeout)
 		var isMember bool
-
 		err = h.DB.QueryRow(
-			context.Background(),
+			ctx,
 			`SELECT EXISTS (
 				SELECT 1 FROM memberships
 				WHERE room_id = $1 AND user_id = $2
 			)`,
 			client.RoomID, client.UserID,
 		).Scan(&isMember)
-
+		cancel()
 		if err != nil || !isMember {
 			break
 		}
 
 		var message MessageEvent
-
-		// Save message in PostgreSQL before broadcasting.
+		ctx, cancel = context.WithTimeout(context.Background(), databaseTimeout)
 		err = h.DB.QueryRow(
-			context.Background(),
+			ctx,
 			`INSERT INTO messages (room_id, sender_id, content)
 			 VALUES ($1, $2, $3)
 			 RETURNING id, room_id, sender_id, content, created_at`,
-			client.RoomID,
-			client.UserID,
-			input.Content,
+			client.RoomID, client.UserID, input.Content,
 		).Scan(
 			&message.ID,
 			&message.RoomID,
@@ -211,7 +187,7 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 			&message.Content,
 			&message.Timestamp,
 		)
-
+		cancel()
 		if err != nil {
 			continue
 		}
@@ -220,7 +196,6 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 		if err != nil {
 			continue
 		}
-
 		h.Hub.Broadcast(client.RoomID, event)
 	}
 }
@@ -228,7 +203,6 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 // Send messages and heartbeat pings to connected clients.
 func (h *WebSocketHandler) writePump(client *chatws.Client) {
 	ticker := time.NewTicker(50 * time.Second)
-
 	defer func() {
 		ticker.Stop()
 		client.Conn.Close()
@@ -237,36 +211,17 @@ func (h *WebSocketHandler) writePump(client *chatws.Client) {
 	for {
 		select {
 		case message, ok := <-client.Send:
-
-			client.Conn.SetWriteDeadline(
-				time.Now().Add(10 * time.Second),
-			)
-
+			client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if !ok {
-				client.Conn.WriteMessage(
-					websocket.CloseMessage,
-					[]byte{},
-				)
+				client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-
-			if err := client.Conn.WriteMessage(
-				websocket.TextMessage,
-				message,
-			); err != nil {
+			if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
 				return
 			}
-
 		case <-ticker.C:
-
-			client.Conn.SetWriteDeadline(
-				time.Now().Add(10 * time.Second),
-			)
-
-			if err := client.Conn.WriteMessage(
-				websocket.PingMessage,
-				nil,
-			); err != nil {
+			client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
 		}
