@@ -10,6 +10,7 @@ import (
 	"chat-system/internal/middleware"
 	"chat-system/internal/models"
 
+	chatws "chat-system/internal/websocket"
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
 )
@@ -39,6 +40,14 @@ func main() {
 
 	roomHandler := &handlers.RoomHandler{
 		DB: db,
+	}
+
+	hub := chatws.NewHub()
+
+	wsHandler := &handlers.WebSocketHandler{
+		DB:        db,
+		Hub:       hub,
+		JWTSecret: jwtSecret,
 	}
 
 	router := mux.NewRouter()
@@ -89,6 +98,8 @@ func main() {
 	api.Handle("/rooms/{id}/members/{userId}", middleware.RequireAuth(
 		jwtSecret, http.HandlerFunc(roomHandler.RemoveMember),
 	)).Methods("DELETE")
+
+	router.HandleFunc("/ws", wsHandler.ServeWS).Methods("GET")
 
 	port := os.Getenv("APP_PORT")
 	if port == "" {
