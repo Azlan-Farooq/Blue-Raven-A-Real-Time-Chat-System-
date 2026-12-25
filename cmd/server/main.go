@@ -8,6 +8,7 @@ import (
 	"chat-system/internal/database"
 	"chat-system/internal/handlers"
 	"chat-system/internal/middleware"
+	"chat-system/internal/models"
 
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
@@ -15,7 +16,7 @@ import (
 
 func main() {
 	if err := godotenv.Load(); err != nil {
-		log.Println("No .env file found; using system environment")
+		log.Println("No .env file found")
 	}
 
 	jwtSecret := os.Getenv("JWT_SECRET")
@@ -36,29 +37,58 @@ func main() {
 		JWTSecret: jwtSecret,
 	}
 
+	roomHandler := &handlers.RoomHandler{
+		DB: db,
+	}
+
 	router := mux.NewRouter()
 
 	router.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("Chat System API is running"))
 	}).Methods("GET")
 
 	api := router.PathPrefix("/api").Subrouter()
 
+	// Public authentication endpoints
 	api.HandleFunc("/register", authHandler.Register).Methods("POST")
 	api.HandleFunc("/login", authHandler.Login).Methods("POST")
 
-	// Protected test endpoint
+	// Protected profile endpoint
 	api.Handle("/profile", middleware.RequireAuth(
 		jwtSecret,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims := r.Context().Value(middleware.UserContextKey)
+			claims := r.Context().Value(models.UserContextKey)
 
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"message":"Authenticated successfully"}`))
 			_ = claims
 		}),
 	)).Methods("GET")
+
+	// Protected room endpoints
+	api.Handle("/rooms", middleware.RequireAuth(
+		jwtSecret, http.HandlerFunc(roomHandler.CreateRoom),
+	)).Methods("POST")
+
+	api.Handle("/rooms", middleware.RequireAuth(
+		jwtSecret, http.HandlerFunc(roomHandler.ListRooms),
+	)).Methods("GET")
+
+	api.Handle("/rooms/{id}", middleware.RequireAuth(
+		jwtSecret, http.HandlerFunc(roomHandler.UpdateRoom),
+	)).Methods("PUT")
+
+	api.Handle("/rooms/{id}", middleware.RequireAuth(
+		jwtSecret, http.HandlerFunc(roomHandler.DeleteRoom),
+	)).Methods("DELETE")
+
+	api.Handle("/rooms/{id}/members", middleware.RequireAuth(
+		jwtSecret, http.HandlerFunc(roomHandler.AddMember),
+	)).Methods("POST")
+
+	api.Handle("/rooms/{id}/members/{userId}", middleware.RequireAuth(
+		jwtSecret, http.HandlerFunc(roomHandler.RemoveMember),
+	)).Methods("DELETE")
 
 	port := os.Getenv("APP_PORT")
 	if port == "" {

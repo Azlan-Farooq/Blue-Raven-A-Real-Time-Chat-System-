@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"chat-system/internal/handlers"
+	"chat-system/internal/models"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -27,7 +27,7 @@ func RequireAuth(secret string, next http.Handler) http.Handler {
 			return
 		}
 
-		claims := &handlers.Claims{}
+		claims := &models.Claims{}
 
 		token, err := jwt.ParseWithClaims(
 			parts[1],
@@ -47,7 +47,7 @@ func RequireAuth(secret string, next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), UserContextKey, claims)
+		ctx := context.WithValue(r.Context(), models.UserContextKey, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
