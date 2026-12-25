@@ -1,42 +1,37 @@
-# WebSocket API Documentation
+# Blue Raven – WebSocket Documentation
 
 ## 1. Overview
 
-The Chat System uses WebSockets to provide real-time communication between users in the same chat room.
-
-The Go backend uses Gorilla WebSocket to manage persistent connections and broadcast messages.
+Blue Raven uses WebSocket connections for real-time room messaging. The Go backend uses Gorilla WebSocket and PostgreSQL.
 
 ## 2. Connection Endpoint
 
-**Method:** GET
+The WebSocket endpoint is:
 
-**URL:**
 ```text
 ws://localhost:8080/ws?room_id=ROOM_ID&token=JWT_TOKEN
 ```
 
-### Required Parameters
+Parameters:
+- `room_id`: ID of the chat room.
+- `token`: valid JWT access token.
 
-| Parameter | Description |
-|---|---|
-| room_id | ID of the chat room |
-| token | Valid JWT authentication token |
+The token is currently passed in the query string. Query strings may be recorded by proxies or logs; do not share real connection URLs. For production, consider a safer short-lived ticket or another secure token transport.
 
-## 3. Authentication
+## 3. Authentication and Authorization
 
-Users must provide a valid JWT token.
+Before upgrading the HTTP connection, the server:
+1. Reads the JWT and room ID.
+2. Validates the token using HS256.
+3. Extracts the authenticated user ID.
+4. Checks that the user belongs to the requested room.
+5. Upgrades the request to WebSocket only when authorization succeeds.
 
-The server:
-1. Validates the JWT signature.
-2. Extracts the authenticated user ID.
-3. Checks whether the user belongs to the requested room.
-4. Establishes the WebSocket connection if authorized.
+The upgrader retains Gorilla WebSocket's default same-origin policy. Configure an explicit trusted-origin policy when deploying a browser frontend on a different origin.
 
 ## 4. Sending Messages
 
-Clients send messages in JSON format.
-
-**Example:**
+Send a text frame containing JSON:
 
 ```json
 {
@@ -44,13 +39,13 @@ Clients send messages in JSON format.
 }
 ```
 
-Message content must not be empty and must not exceed 4000 bytes.
+The server rejects malformed JSON, empty content, non-text frames, and messages exceeding 4000 bytes.
 
 ## 5. Receiving Messages
 
-The server saves each message in PostgreSQL before broadcasting it to connected room members.
+The server checks that the sender is still a member, stores the message in PostgreSQL, and broadcasts it to connected clients in the same room only after the insert succeeds.
 
-**Example response:**
+Example event:
 
 ```json
 {
@@ -58,64 +53,48 @@ The server saves each message in PostgreSQL before broadcasting it to connected 
   "room_id": 1,
   "sender_id": 2,
   "content": "Hello everyone!",
-  "timestamp": "2026-12-25T15:30:00Z"
+  "timestamp": "2026-12-25T12:00:00Z"
 }
 ```
 
-### Message Fields
+The event contains the message ID, room ID, sender ID, content, and creation timestamp.
 
-| Field | Description |
-|---|---|
-| id | Unique message ID |
-| room_id | Room where message was sent |
-| sender_id | ID of message sender |
-| content | Message text |
-| timestamp | Message creation time |
+## 6. Connection Management
 
-## 6. Broadcasting
-
-- Messages are broadcast to connected clients in the same room.
-- The sender also receives the broadcast.
-- Messages are not broadcast to other rooms.
-- Messages are stored in PostgreSQL before broadcasting.
-
-## 7. Connection Management
-
-The backend implements:
-
-- Client registration and removal.
+The backend uses:
+- A Hub to track clients by room.
 - Goroutines for concurrent reading and writing.
-- Go channels for outgoing messages.
-- Mutex locks for safe access to connected clients.
-- Ping/Pong heartbeat mechanism.
-- Disconnection handling.
+- Buffered Go channels for outgoing messages.
+- A mutex to protect Hub state.
+- Ping/Pong heartbeats.
+- Read and write deadlines.
+- Five-second timeouts for WebSocket database operations.
+- Client cleanup when a connection closes.
 
-## 8. Error Handling
+## 7. Error Handling
 
-| HTTP Status | Meaning |
-|---|---|
-| 400 | Missing or invalid connection parameters |
-| 401 | Invalid or expired JWT |
-| 403 | User is not a member of the room |
-| 500 | Database membership verification failed |
+Before the WebSocket upgrade, the server can return:
+- 400: Missing or invalid connection parameters.
+- 401: Invalid JWT.
+- 403: User is not a member of the room.
+- 500: Database membership verification failed.
 
-## 9. Testing
+After upgrade, a database failure during message processing prevents that message from being broadcast. A membership recheck failure closes the read loop.
 
-The WebSocket endpoint can be tested using WebSocket King.
+## 8. Testing
 
-Example connection:
+Use WebSocket King or another WebSocket client:
+1. Start the Go server and PostgreSQL.
+2. Register and log in two test users.
+3. Create a room and add the second user.
+4. Connect both users to the same room using their own JWTs.
+5. Send a JSON text message from one client.
+6. Confirm both authorized clients receive the saved message.
+7. Connect a non-member and confirm the connection is rejected.
 
-```text
-ws://localhost:8080/ws?room_id=1&token=YOUR_JWT_TOKEN
-```
-
-Connect two authorized users to the same room and send a JSON message to verify real-time broadcasting.
-
-## 10. Technology Stack
-
+## 9. Technology Stack
 - Go
 - Gorilla WebSocket
-- Goroutines
-- Channels
+- Goroutines and channels
 - PostgreSQL
-- JWT Authentication
+- JWT authentication
