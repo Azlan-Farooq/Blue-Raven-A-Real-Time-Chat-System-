@@ -10,7 +10,6 @@ import (
 	"chat-system/internal/models"
 
 	"github.com/gorilla/mux"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -44,102 +43,70 @@ func parseRoomID(r *http.Request) (int64, error) {
 func (h *RoomHandler) CreateRoom(w http.ResponseWriter, r *http.Request) {
 	userID, ok := getUserID(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": "Invalid user session",
-		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid user session"})
 		return
 	}
 
 	var input RoomRequest
-
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid JSON",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
 		return
 	}
 
 	input.Name = strings.TrimSpace(input.Name)
-
 	if input.Name == "" || len(input.Name) > 100 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Room name must be between 1 and 100 characters",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Room name must be between 1 and 100 characters"})
 		return
 	}
-
 	if len(input.Description) > 2000 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Description is too long",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Description is too long"})
 		return
 	}
 
 	tx, err := h.DB.Begin(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not start transaction",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not start transaction"})
 		return
 	}
 	defer tx.Rollback(r.Context())
 
 	var room models.Room
-
 	err = tx.QueryRow(
 		r.Context(),
 		`INSERT INTO rooms (name, description, created_by)
 		 VALUES ($1, $2, $3)
 		 RETURNING id, name, description, created_by, created_at`,
 		input.Name, input.Description, userID,
-	).Scan(
-		&room.ID, &room.Name, &room.Description,
-		&room.CreatedBy, &room.CreatedAt,
-	)
-
+	).Scan(&room.ID, &room.Name, &room.Description, &room.CreatedBy, &room.CreatedAt)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Room creation failed",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Room creation failed"})
 		return
 	}
 
 	_, err = tx.Exec(
 		r.Context(),
-		`INSERT INTO memberships (room_id, user_id, role)
-		 VALUES ($1, $2, 'admin')`,
+		`INSERT INTO memberships (room_id, user_id, role) VALUES ($1, $2, 'admin')`,
 		room.ID, userID,
 	)
-
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not assign room administrator",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not assign room administrator"})
 		return
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not save room",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not save room"})
 		return
 	}
 
 	room.MemberCount = 1
-
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"message": "Room created successfully",
-		"room":    room,
-	})
+	writeJSON(w, http.StatusCreated, map[string]interface{}{"message": "Room created successfully", "room": room})
 }
 
 // LIST MY ROOMS
 func (h *RoomHandler) ListRooms(w http.ResponseWriter, r *http.Request) {
 	userID, ok := getUserID(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": "Invalid user session",
-		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid user session"})
 		return
 	}
 
@@ -155,213 +122,136 @@ func (h *RoomHandler) ListRooms(w http.ResponseWriter, r *http.Request) {
 		 ORDER BY r.created_at DESC`,
 		userID,
 	)
-
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not retrieve rooms",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not retrieve rooms"})
 		return
 	}
 	defer rows.Close()
 
 	rooms := []models.Room{}
-
 	for rows.Next() {
 		var room models.Room
-
-		err := rows.Scan(
-			&room.ID, &room.Name, &room.Description,
-			&room.CreatedBy, &room.CreatedAt, &room.MemberCount,
-		)
-
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{
-				"error": "Could not read rooms",
-			})
+		if err := rows.Scan(&room.ID, &room.Name, &room.Description, &room.CreatedBy, &room.CreatedAt, &room.MemberCount); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not read rooms"})
 			return
 		}
-
 		rooms = append(rooms, room)
 	}
-
 	if err := rows.Err(); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not read rooms",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not read rooms"})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"rooms": rooms,
-	})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"rooms": rooms})
 }
 
 // UPDATE ROOM
 func (h *RoomHandler) UpdateRoom(w http.ResponseWriter, r *http.Request) {
 	userID, ok := getUserID(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": "Invalid user session",
-		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid user session"})
 		return
 	}
-
 	roomID, err := parseRoomID(r)
 	if err != nil || roomID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid room ID",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid room ID"})
 		return
 	}
 
 	var input RoomRequest
-
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid JSON",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
 		return
 	}
-
 	input.Name = strings.TrimSpace(input.Name)
-
-	if input.Name == "" || len(input.Name) > 100 ||
-		len(input.Description) > 2000 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid room name or description",
-		})
+	if input.Name == "" || len(input.Name) > 100 || len(input.Description) > 2000 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid room name or description"})
 		return
 	}
 
 	tag, err := h.DB.Exec(
 		r.Context(),
-		`UPDATE rooms
-		 SET name = $1, description = $2, updated_at = NOW()
-		 WHERE id = $3
-		   AND EXISTS (
-		       SELECT 1 FROM memberships
-		       WHERE room_id = $3 AND user_id = $4 AND role = 'admin'
-		   )`,
+		`UPDATE rooms SET name = $1, description = $2, updated_at = NOW()
+		 WHERE id = $3 AND EXISTS (
+		   SELECT 1 FROM memberships WHERE room_id = $3 AND user_id = $4 AND role = 'admin'
+		 )`,
 		input.Name, input.Description, roomID, userID,
 	)
-
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Room update failed",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Room update failed"})
 		return
 	}
-
 	if tag.RowsAffected() == 0 {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "Room not found or administrator permission required",
-		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Room not found or administrator permission required"})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "Room updated successfully",
-	})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Room updated successfully"})
 }
 
 // DELETE ROOM
 func (h *RoomHandler) DeleteRoom(w http.ResponseWriter, r *http.Request) {
 	userID, ok := getUserID(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": "Invalid user session",
-		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid user session"})
 		return
 	}
-
 	roomID, err := parseRoomID(r)
 	if err != nil || roomID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid room ID",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid room ID"})
 		return
 	}
 
 	tag, err := h.DB.Exec(
 		r.Context(),
-		`DELETE FROM rooms
-		 WHERE id = $1
-		   AND EXISTS (
-		       SELECT 1 FROM memberships
-		       WHERE room_id = $1 AND user_id = $2 AND role = 'admin'
-		   )`,
+		`DELETE FROM rooms WHERE id = $1 AND EXISTS (
+		   SELECT 1 FROM memberships WHERE room_id = $1 AND user_id = $2 AND role = 'admin'
+		 )`,
 		roomID, userID,
 	)
-
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Room deletion failed",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Room deletion failed"})
 		return
 	}
-
 	if tag.RowsAffected() == 0 {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "Room not found or administrator permission required",
-		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Room not found or administrator permission required"})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "Room deleted successfully",
-	})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Room deleted successfully"})
 }
 
 // ADD MEMBER
 func (h *RoomHandler) AddMember(w http.ResponseWriter, r *http.Request) {
 	userID, ok := getUserID(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": "Invalid user session",
-		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid user session"})
 		return
 	}
-
 	roomID, err := parseRoomID(r)
 	if err != nil || roomID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid room ID",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid room ID"})
 		return
 	}
 
 	var input MemberRequest
-
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
-		input.UserID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "A valid user_id is required",
-		})
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.UserID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A valid user_id is required"})
 		return
 	}
 
 	var isAdmin bool
-
 	err = h.DB.QueryRow(
 		r.Context(),
 		`SELECT EXISTS (
-			SELECT 1 FROM memberships
-			WHERE room_id = $1 AND user_id = $2 AND role = 'admin'
-		)`,
+		   SELECT 1 FROM memberships WHERE room_id = $1 AND user_id = $2 AND role = 'admin'
+		 )`,
 		roomID, userID,
 	).Scan(&isAdmin)
-
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not verify permissions",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not verify permissions"})
 		return
 	}
-
 	if !isAdmin {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "Only room administrators can add members",
-		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only room administrators can add members"})
 		return
 	}
 
@@ -371,102 +261,66 @@ func (h *RoomHandler) AddMember(w http.ResponseWriter, r *http.Request) {
 		 SELECT $1, id, 'member' FROM users WHERE id = $2`,
 		roomID, input.UserID,
 	)
-
 	if err != nil {
 		var pgErr *pgconn.PgError
-
 		if errors.As(err, &pgErr) {
-			if pgErr.Code == "23505" {
-				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": "User is already a room member",
-				})
+			switch pgErr.Code {
+			case "23505":
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "User is already a room member"})
 				return
-			}
-			if pgErr.Code == "23503" {
-				writeJSON(w, http.StatusNotFound, map[string]string{
-					"error": "Room or user not found",
-				})
+			case "23503":
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "Room or user not found"})
 				return
 			}
 		}
-
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Could not add member",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not add member"})
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]string{
-		"message": "Member added successfully",
-	})
-
+	// INSERT ... SELECT affects zero rows when the requested user does not exist.
+	// Check this before writing the HTTP response so the status is correct.
 	if tag.RowsAffected() == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]string{
-			"error": "User not found",
-		})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "User not found"})
 		return
 	}
+	writeJSON(w, http.StatusCreated, map[string]string{"message": "Member added successfully"})
 }
 
 // REMOVE MEMBER
 func (h *RoomHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 	userID, ok := getUserID(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"error": "Invalid user session",
-		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid user session"})
 		return
 	}
-
 	roomID, err := parseRoomID(r)
 	if err != nil || roomID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid room ID",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid room ID"})
 		return
 	}
-
 	targetID, err := strconv.ParseInt(mux.Vars(r)["userId"], 10, 64)
 	if err != nil || targetID <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Invalid user ID",
-		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid user ID"})
 		return
 	}
 
 	tag, err := h.DB.Exec(
 		r.Context(),
 		`DELETE FROM memberships
-		 WHERE room_id = $1
-		   AND user_id = $2
-		   AND role = 'member'
+		 WHERE room_id = $1 AND user_id = $2 AND role = 'member'
 		   AND EXISTS (
-		       SELECT 1 FROM memberships admin
-		       WHERE admin.room_id = $1
-		         AND admin.user_id = $3
-		         AND admin.role = 'admin'
+		     SELECT 1 FROM memberships admin
+		     WHERE admin.room_id = $1 AND admin.user_id = $3 AND admin.role = 'admin'
 		   )`,
 		roomID, targetID, userID,
 	)
-
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "Member removal failed",
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Member removal failed"})
 		return
 	}
-
 	if tag.RowsAffected() == 0 {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "Member not found, or administrator permission required",
-		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Member not found, or administrator permission required"})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "Member removed successfully",
-	})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Member removed successfully"})
 }
-
-// Ensure unused imports or errors are caught during compilation.
-var _ = pgx.ErrNoRows
