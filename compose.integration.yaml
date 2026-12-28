@@ -39,7 +39,7 @@ services:
   go:
     build:
       context: .
-      dockerfile: Dockerfile.go
+      dockerfile: Dockerfile.core
     environment:
       APP_PORT: "8080"
       DB_HOST: go-db

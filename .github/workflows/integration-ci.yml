@@ -31,5 +31,5 @@ jobs:
       - run: docker compose --env-file .env.integration -p blueraven-integrated -f compose.integration.yaml config --quiet
       - run: docker compose --env-file .env.integration -p blueraven-integrated -f compose.integration.yaml up -d --build --wait --wait-timeout 240
       - run: python integration/smoke.py --confirm-disposable
-      - if: always()
+      - if: always() && hashFiles('.env.integration') != ''
         run: docker compose --env-file .env.integration -p blueraven-integrated -f compose.integration.yaml down -v
