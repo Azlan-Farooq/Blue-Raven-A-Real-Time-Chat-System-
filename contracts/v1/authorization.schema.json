@@ -1,0 +1,48 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "subject_id": {
+      "exclusiveMinimum": 0,
+      "maximum": 9223372036854775807,
+      "title": "Subject Id",
+      "type": "integer"
+    },
+    "allowed": {
+      "title": "Allowed",
+      "type": "boolean"
+    },
+    "role": {
+      "enum": [
+        "member",
+        "room_admin",
+        "system_admin"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "authz_version": {
+      "minimum": 0,
+      "title": "Authz Version",
+      "type": "integer"
+    },
+    "valid_until": {
+      "format": "date-time",
+      "title": "Valid Until",
+      "type": "string"
+    },
+    "reason_code": {
+      "title": "Reason Code",
+      "type": "string"
+    }
+  },
+  "required": [
+    "subject_id",
+    "allowed",
+    "role",
+    "authz_version",
+    "valid_until",
+    "reason_code"
+  ],
+  "title": "Decision",
+  "type": "object"
+}

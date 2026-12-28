@@ -1,0 +1,843 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Proposed BlueRaven Go private API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://go-core/internal/v1"
+    }
+  ],
+  "paths": {
+    "/ready": {
+      "get": {
+        "description": "Proposed extension: service-authenticated Go readiness; no data or mutation.",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        }
+      }
+    },
+    "/authorize": {
+      "post": {
+        "description": "Go verifies session, permission and resource. Room denied 404.",
+        "security": [
+          {
+            "ServiceToken": [],
+            "UserBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decision"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "room.history.read",
+                      "room.search",
+                      "room.export",
+                      "system.stats.read",
+                      "system.users.read",
+                      "system.users.update",
+                      "self.notifications.read",
+                      "self.notifications.write"
+                    ]
+                  },
+                  "room_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9223372036854775807
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "description": "Safe user listing and total active_count; admin verified by Go.",
+        "security": [
+          {
+            "ServiceToken": [],
+            "UserBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}": {
+      "patch": {
+        "description": "Go owns mutation, audit, last-admin check and idempotency.",
+        "security": [
+          {
+            "ServiceToken": [],
+            "UserBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "active"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/notifications/eligibility": {
+      "post": {
+        "description": "Current membership, active user, event audience and verified delivery address.",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Eligibility"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "room_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9223372036854775807
+                  },
+                  "recipient_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9223372036854775807
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "event_id",
+                  "room_id",
+                  "recipient_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notifications/recipients": {
+      "get": {
+        "description": "Bounded recipient selection; stable cursor per room.",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recipients"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/events/lease": {
+      "post": {
+        "description": "Lease unacked events, retry after expiry.",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "batch_size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "batch_size"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/ack": {
+      "post": {
+        "description": "Acknowledge only durably committed subset.",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "lease_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "event_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "lease_id",
+                  "event_ids"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/snapshot/messages": {
+      "get": {
+        "description": "Immutable maintenance snapshot, sorted message ID and stable manifest.",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Denied or unavailable"
+          },
+          "403": {
+            "description": "Denied or unavailable"
+          },
+          "404": {
+            "description": "Denied or unavailable"
+          },
+          "409": {
+            "description": "Denied or unavailable"
+          },
+          "503": {
+            "description": "Denied or unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Decision": {
+        "additionalProperties": false,
+        "properties": {
+          "subject_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9223372036854775807,
+            "title": "Subject Id",
+            "type": "integer"
+          },
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "member",
+              "room_admin",
+              "system_admin"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "authz_version": {
+            "minimum": 0,
+            "title": "Authz Version",
+            "type": "integer"
+          },
+          "valid_until": {
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_id",
+          "allowed",
+          "role",
+          "authz_version",
+          "valid_until",
+          "reason_code"
+        ],
+        "title": "Decision",
+        "type": "object"
+      },
+      "Eligibility": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "verified_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Verified Address"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowed",
+          "reason"
+        ],
+        "title": "Eligibility",
+        "type": "object"
+      },
+      "User": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9223372036854775807,
+            "title": "Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "active",
+          "created_at"
+        ],
+        "title": "User",
+        "type": "object"
+      },
+      "UserPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "maxItems": 100,
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Cursor"
+          },
+          "active_count": {
+            "minimum": 0,
+            "title": "Active Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "active_count"
+        ],
+        "title": "UserPage",
+        "type": "object"
+      },
+      "Lease": {
+        "additionalProperties": false,
+        "properties": {
+          "lease_id": {
+            "format": "uuid",
+            "title": "Lease Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Envelope"
+            },
+            "maxItems": 100,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lease_id",
+          "expires_at",
+          "events"
+        ],
+        "title": "Lease",
+        "type": "object"
+      },
+      "Recipients": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Recipients",
+        "type": "object"
+      },
+      "Snapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "epoch": {
+            "title": "Epoch",
+            "type": "string"
+          },
+          "count": {
+            "minimum": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "epoch",
+          "count",
+          "sha256",
+          "items"
+        ],
+        "title": "Snapshot",
+        "type": "object"
+      },
+      "Envelope": {
+        "$ref": "./event.schema.json"
+      }
+    },
+    "securitySchemes": {
+      "ServiceToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Service-Token"
+      },
+      "UserBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

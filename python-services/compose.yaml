@@ -1,0 +1,80 @@
+# Local synthetic environment only; do not expose publicly.
+x-runtime: &runtime
+  ENVIRONMENT: local
+  GO_ADAPTER: fake
+  DATABASE_URL: postgresql+psycopg://br_runtime:local-runtime@postgres:5432/br_python
+  REDIS_URL: redis://redis:6379/0
+  CURSOR_SECRET: local-only-cursor-change-me-123456789
+  SMTP_MODE: mock
+  WEBHOOK_HOSTS: '["sink.example"]'
+x-app: &app
+  build: .
+  environment: *runtime
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  networks: [private]
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: local-bootstrap
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d br_python"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6380:6379"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redisdata:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+  migrate:
+    build: .
+    environment:
+      <<: *runtime
+      MIGRATION_DATABASE_URL: postgresql+psycopg://br_migrator:local-migrator@postgres:5432/br_python
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [private]
+  api:
+    <<: *app
+    ports: ["127.0.0.1:5000:5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/ready',timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+  consumer:
+    <<: *app
+    command: ["python", "-m", "app.events.consumer"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  worker:
+    <<: *app
+    command: ["python", "-m", "celery", "-A", "app.worker:celery", "worker", "--concurrency=2", "--loglevel=WARNING"]
+  beat:
+    <<: *app
+    command: ["python", "-m", "celery", "-A", "app.worker:celery", "beat", "--loglevel=WARNING", "--schedule=/tmp/celerybeat-schedule"]
+volumes:
+  pgdata:
+  redisdata:
+networks:
+  private:

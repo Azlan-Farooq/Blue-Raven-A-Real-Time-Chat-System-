@@ -1,0 +1,289 @@
+{
+  "$defs": {
+    "Aggregate": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "room",
+            "user"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "exclusiveMinimum": 0,
+          "maximum": 9223372036854775807,
+          "title": "Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "title": "Aggregate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "format": "uuid",
+      "title": "Event Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "type": {
+      "enum": [
+        "message.created",
+        "room.deleted",
+        "user.login",
+        "account.status_changed",
+        "membership.changed"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "aggregate": {
+      "$ref": "#/$defs/Aggregate"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    }
+  },
+  "required": [
+    "event_id",
+    "schema_version",
+    "type",
+    "occurred_at",
+    "aggregate",
+    "data"
+  ],
+  "title": "Envelope",
+  "type": "object",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "message.created"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "Id",
+                "type": "integer"
+              },
+              "room_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "Room Id",
+                "type": "integer"
+              },
+              "sender_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "Sender Id",
+                "type": "integer"
+              },
+              "content": {
+                "maxLength": 16384,
+                "title": "Content",
+                "type": "string"
+              },
+              "timestamp": {
+                "format": "date-time",
+                "title": "Timestamp",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "room_id",
+              "sender_id",
+              "content",
+              "timestamp"
+            ],
+            "title": "MessageData",
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "room.deleted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "room_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "Room Id",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "room_id"
+            ],
+            "title": "Deleted",
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "user.login"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "user_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "User Id",
+                "type": "integer"
+              },
+              "occurred_at": {
+                "format": "date-time",
+                "title": "Occurred At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user_id",
+              "occurred_at"
+            ],
+            "title": "Login",
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "account.status_changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "user_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "User Id",
+                "type": "integer"
+              },
+              "active": {
+                "title": "Active",
+                "type": "boolean"
+              },
+              "version": {
+                "minimum": 0,
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "user_id",
+              "active",
+              "version"
+            ],
+            "title": "Account",
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "membership.changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "room_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "Room Id",
+                "type": "integer"
+              },
+              "user_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "title": "User Id",
+                "type": "integer"
+              },
+              "operation": {
+                "enum": [
+                  "added",
+                  "removed",
+                  "updated"
+                ],
+                "title": "Operation",
+                "type": "string"
+              },
+              "version": {
+                "minimum": 0,
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "room_id",
+              "user_id",
+              "operation",
+              "version"
+            ],
+            "title": "Membership",
+            "type": "object"
+          }
+        }
+      }
+    }
+  ]
+}
