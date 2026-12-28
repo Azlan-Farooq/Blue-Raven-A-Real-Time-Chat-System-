@@ -89,3 +89,7 @@ Import the Postman collection into Postman, set its collection variables, regist
 - Use a newly generated, high-entropy JWT secret.
 - Use HTTPS/WSS and explicitly configure trusted browser origins before production deployment.
 - The WebSocket endpoint currently accepts the JWT as a query parameter. Query-string tokens may appear in proxy or server logs; avoid sharing real connection URLs and use short-lived tokens.
+
+## 8. Phase 3 frontend
+
+Start with [web/README.md](web/README.md) for the responsive browser UI, demo mode, local gateway setup, and integration limitations.
