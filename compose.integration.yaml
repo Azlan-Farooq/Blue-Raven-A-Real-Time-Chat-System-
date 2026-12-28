@@ -1,0 +1,127 @@
+# Local development ONLY. Run with a NEW Compose project name and fresh projection.
+x-python-env: &python-env
+  ENVIRONMENT: local
+  GO_ADAPTER: http
+  GO_INTERNAL_BASE_URL: http://go:8081
+  GO_SERVICE_TOKEN: ${GO_SERVICE_TOKEN:?Set GO_SERVICE_TOKEN}
+  DATABASE_URL: postgresql+psycopg://br_runtime:local-runtime@python-db:5432/br_python
+  REDIS_URL: redis://redis:6379/0
+  CURSOR_SECRET: ${CURSOR_SECRET:?Set CURSOR_SECRET}
+  SMTP_MODE: mock
+x-python: &python
+  build: ./python-services
+  environment: *python-env
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+    go:
+      condition: service_started
+  restart: unless-stopped
+services:
+  go-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: chat_user
+      POSTGRES_PASSWORD: ${GO_DB_PASSWORD:?Set GO_DB_PASSWORD}
+      POSTGRES_DB: chat_system
+    volumes:
+      - go_data:/var/lib/postgresql/data
+      - ./migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./migrations/002_phase2_bridge.sql:/docker-entrypoint-initdb.d/02-bridge.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chat_user -d chat_system"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [core]
+  go:
+    build:
+      context: .
+      dockerfile: Dockerfile.core
+    environment:
+      APP_PORT: "8080"
+      DB_HOST: go-db
+      DB_PORT: "5432"
+      DB_USER: chat_user
+      DB_PASSWORD: ${GO_DB_PASSWORD:?Set GO_DB_PASSWORD}
+      DB_NAME: chat_system
+      DB_SSLMODE: disable
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      GO_SERVICE_TOKEN: ${GO_SERVICE_TOKEN:?Set GO_SERVICE_TOKEN}
+      GO_INTERNAL_ADDR: "0.0.0.0:8081"
+    depends_on:
+      go-db:
+        condition: service_healthy
+    networks: [core, service]
+    restart: unless-stopped
+  python-db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: local-bootstrap
+    volumes:
+      - python_data:/var/lib/postgresql/data
+      - ./python-services/scripts/init_db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d br_python"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [projection]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [projection]
+  migrate:
+    build: ./python-services
+    environment:
+      <<: *python-env
+      MIGRATION_DATABASE_URL: postgresql+psycopg://br_migrator:local-migrator@python-db:5432/br_python
+    command: ["python","-m","alembic","upgrade","head"]
+    depends_on:
+      python-db:
+        condition: service_healthy
+    networks: [projection]
+  api:
+    <<: *python
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/ready',timeout=5)"]
+      interval: 5s
+      timeout: 8s
+      retries: 30
+    networks: [service, projection]
+  consumer:
+    <<: *python
+    command: ["python","-m","app.events.consumer"]
+    networks: [service, projection]
+  worker:
+    <<: *python
+    command: ["python","-m","celery","-A","app.worker:celery","worker","--concurrency=2","--loglevel=WARNING"]
+    networks: [service, projection]
+  beat:
+    <<: *python
+    command: ["python","-m","celery","-A","app.worker:celery","beat","--loglevel=WARNING","--schedule=/tmp/celerybeat-schedule"]
+    networks: [projection]
+  web:
+    build: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    networks: [service]
+    restart: unless-stopped
+networks:
+  core:
+  projection:
+  service:
+volumes:
+  go_data:
+  python_data:
+  redis_data:

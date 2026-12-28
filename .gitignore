@@ -17,3 +17,9 @@
 
 # Operating system
 .DS_Store
+
+.env.integration
+.frontend-venv/
+__pycache__/
+
+!.env.integration.example

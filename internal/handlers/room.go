@@ -258,8 +258,9 @@ func (h *RoomHandler) AddMember(w http.ResponseWriter, r *http.Request) {
 	tag, err := h.DB.Exec(
 		r.Context(),
 		`INSERT INTO memberships (room_id, user_id, role)
-		 SELECT $1, id, 'member' FROM users WHERE id = $2`,
-		roomID, input.UserID,
+		 SELECT $1, id, 'member' FROM users WHERE id = $2 AND is_active
+         AND EXISTS(SELECT 1 FROM memberships WHERE room_id=$1 AND user_id=$3 AND role='admin')`,
+		roomID, input.UserID, userID,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError

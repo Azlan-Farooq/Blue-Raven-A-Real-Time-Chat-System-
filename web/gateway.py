@@ -93,6 +93,7 @@ async def websocket(request):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1")
     parser.add_argument("--go", type=origin, default="http://127.0.0.1:8080")
     parser.add_argument("--python", type=origin, default="http://127.0.0.1:5000")
     args = parser.parse_args()
@@ -103,7 +104,7 @@ def main():
     app.router.add_get("/ws", websocket)
     app.router.add_route("*", "/api/{path:.*}", proxy)
     app.router.add_get("/{path:.*}", static)
-    web.run_app(app, host="127.0.0.1", port=args.port, access_log=None)
+    web.run_app(app, host=args.bind, port=args.port, access_log=None)
 
 if __name__ == "__main__":
     main()

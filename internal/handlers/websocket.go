@@ -3,18 +3,19 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"errors"
+    "errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"chat-system/internal/models"
+	"chat-system/internal/middleware"
 	chatws "chat-system/internal/websocket"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
+    "github.com/jackc/pgx/v5"
 )
 
 const (
@@ -49,25 +50,17 @@ var upgrader = websocket.Upgrader{
 
 // Authenticate the user using JWT.
 func (h *WebSocketHandler) authenticate(tokenString string) (*models.Claims, error) {
-	claims := &models.Claims{}
-	token, err := jwt.ParseWithClaims(
-		tokenString,
-		claims,
-		func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
-			}
-			return []byte(h.JWTSecret), nil
-		},
-		jwt.WithValidMethods([]string{"HS256"}),
-	)
-	if err != nil || token == nil || !token.Valid {
-		return nil, errors.New("invalid token")
-	}
-	if claims.UserID <= 0 {
-		return nil, errors.New("invalid user ID")
-	}
-	return claims, nil
+    return middleware.ParseToken(h.JWTSecret,tokenString)
+}
+
+func (h *WebSocketHandler) allowed(client *chatws.Client,claims *models.Claims,memberID int64) bool {
+    if !time.Now().Before(claims.ExpiresAt.Time){return false}
+    ctx,cancel:=context.WithTimeout(context.Background(),databaseTimeout);defer cancel()
+    var ok bool
+    err:=h.DB.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
+      WHERE m.id=$1 AND m.room_id=$2 AND m.user_id=$3 AND u.is_active AND u.session_version=$4)`,
+      memberID,client.RoomID,client.UserID,claims.SessionVersion).Scan(&ok)
+    return err==nil && ok
 }
 
 // Establish WebSocket connection.
@@ -88,23 +81,12 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), databaseTimeout)
 	defer cancel()
 
-	var isMember bool
-	err = h.DB.QueryRow(
-		ctx,
-		`SELECT EXISTS (
-			SELECT 1 FROM memberships
-			WHERE room_id = $1 AND user_id = $2
-		)`,
-		roomID, claims.UserID,
-	).Scan(&isMember)
-	if err != nil {
-		http.Error(w, "Could not verify room membership", http.StatusInternalServerError)
-		return
-	}
-	if !isMember {
-		http.Error(w, "You are not a member of this room", http.StatusForbidden)
-		return
-	}
+    var memberID int64
+    err=h.DB.QueryRow(ctx,`SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id
+        WHERE m.room_id=$1 AND m.user_id=$2 AND u.is_active AND u.session_version=$3`,
+        roomID,claims.UserID,claims.SessionVersion).Scan(&memberID)
+    if errors.Is(err,pgx.ErrNoRows) {http.Error(w,"Room unavailable",http.StatusForbidden);return}
+    if err!=nil {http.Error(w,"Service unavailable",http.StatusServiceUnavailable);return}
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -119,18 +101,18 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		Hub:    h.Hub,
 	}
 	h.Hub.Register(client)
-	go h.writePump(client)
-	h.readPump(client)
+	go h.writePump(client,claims,memberID)
+	h.readPump(client,claims,memberID)
 }
 
 // Read messages from connected users.
-func (h *WebSocketHandler) readPump(client *chatws.Client) {
+func (h *WebSocketHandler) readPump(client *chatws.Client, claims *models.Claims, memberID int64) {
 	defer func() {
 		h.Hub.Unregister(client)
 		client.Conn.Close()
 	}()
 
-	client.Conn.SetReadLimit(maxMessageSize)
+	client.Conn.SetReadLimit(32768)
 	client.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	client.Conn.SetPongHandler(func(string) error {
 		client.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -151,46 +133,27 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 			continue
 		}
 		input.Content = strings.TrimSpace(input.Content)
-		if input.Content == "" || len(input.Content) > maxMessageSize {
+		if input.Content == "" || len(input.Content) > maxMessageSize || strings.ContainsRune(input.Content, 0) {
 			continue
 		}
 
-		// Bound each database operation so a stalled database cannot block
-		// this WebSocket reader indefinitely.
-		ctx, cancel := context.WithTimeout(context.Background(), databaseTimeout)
-		var isMember bool
-		err = h.DB.QueryRow(
-			ctx,
-			`SELECT EXISTS (
-				SELECT 1 FROM memberships
-				WHERE room_id = $1 AND user_id = $2
-			)`,
-			client.RoomID, client.UserID,
-		).Scan(&isMember)
-		cancel()
-		if err != nil || !isMember {
-			break
-		}
-
-		var message MessageEvent
-		ctx, cancel = context.WithTimeout(context.Background(), databaseTimeout)
-		err = h.DB.QueryRow(
-			ctx,
-			`INSERT INTO messages (room_id, sender_id, content)
-			 VALUES ($1, $2, $3)
-			 RETURNING id, room_id, sender_id, content, created_at`,
-			client.RoomID, client.UserID, input.Content,
-		).Scan(
-			&message.ID,
-			&message.RoomID,
-			&message.SenderID,
-			&message.Content,
-			&message.Timestamp,
-		)
-		cancel()
-		if err != nil {
-			continue
-		}
+        // Check and lock the live user and membership in the same transaction as the message.
+        if !time.Now().Before(claims.ExpiresAt.Time){break}
+        ctx,cancel:=context.WithTimeout(context.Background(),databaseTimeout)
+        tx,err:=h.DB.Begin(ctx)
+        if err!=nil{cancel();break}
+        var locked int64
+        err=tx.QueryRow(ctx,`SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id
+          WHERE m.id=$1 AND m.room_id=$2 AND m.user_id=$3 AND u.is_active AND u.session_version=$4
+          FOR SHARE OF m,u`,memberID,client.RoomID,client.UserID,claims.SessionVersion).Scan(&locked)
+        if err!=nil{_ = tx.Rollback(ctx);cancel();break}
+        var message MessageEvent
+        err=tx.QueryRow(ctx,`INSERT INTO messages(room_id,sender_id,content) VALUES($1,$2,$3)
+          RETURNING id,room_id,sender_id,content,created_at`,client.RoomID,client.UserID,input.Content).
+          Scan(&message.ID,&message.RoomID,&message.SenderID,&message.Content,&message.Timestamp)
+        if err==nil{err=tx.Commit(ctx)}else{_ = tx.Rollback(ctx)}
+        cancel()
+        if err!=nil{break}
 
 		event, err := json.Marshal(message)
 		if err != nil {
@@ -201,8 +164,8 @@ func (h *WebSocketHandler) readPump(client *chatws.Client) {
 }
 
 // Send messages and heartbeat pings to connected clients.
-func (h *WebSocketHandler) writePump(client *chatws.Client) {
-	ticker := time.NewTicker(50 * time.Second)
+func (h *WebSocketHandler) writePump(client *chatws.Client, claims *models.Claims, memberID int64) {
+	ticker := time.NewTicker(5 * time.Second)
 	defer func() {
 		ticker.Stop()
 		client.Conn.Close()
@@ -211,6 +174,7 @@ func (h *WebSocketHandler) writePump(client *chatws.Client) {
 	for {
 		select {
 		case message, ok := <-client.Send:
+            if !h.allowed(client,claims,memberID){return}
 			client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if !ok {
 				client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
@@ -220,6 +184,7 @@ func (h *WebSocketHandler) writePump(client *chatws.Client) {
 				return
 			}
 		case <-ticker.C:
+            if !h.allowed(client,claims,memberID){return}
 			client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
