@@ -1,3 +1,13 @@
+## Integrated local stack (release candidate)
+
+Once the integration branch is checked out, run Docker Desktop and execute:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-integrated.ps1
+```
+
+Open http://127.0.0.1:3000. This is a new, isolated development stack; it does not reuse your existing Go or Python volumes. See [integration guide](docs/INTEGRATED_LOCAL.md) for validation, admin setup and limitations. Live-stack verification is required before merge.
+
 # Blue Raven – Real-Time Chat System
 
 A web-based real-time chat system. The Go backend provides PostgreSQL persistence, JWT authentication, room management, and real-time messaging over WebSocket. The wider project may also include Python microservices and a JavaScript frontend.

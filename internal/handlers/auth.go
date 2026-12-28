@@ -149,13 +149,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	var passwordHash string
+	var sessionVersion int64
 
 	err := h.DB.QueryRow(
 		r.Context(),
-		`SELECT id, username, email, password_hash, created_at
+		`SELECT id, username, email, password_hash, created_at, session_version
 		 FROM users
-		 WHERE LOWER(username) = LOWER($1)
-		    OR LOWER(email) = LOWER($1)`,
+		 WHERE is_active AND (LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1))`,
 		login,
 	).Scan(
 		&user.ID,
@@ -163,6 +163,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		&user.Email,
 		&passwordHash,
 		&user.CreatedAt,
+		&sessionVersion,
 	)
 
 	if err != nil {
@@ -189,6 +190,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	claims := models.Claims{
 		UserID:   user.ID,
 		Username: user.Username,
+		SessionVersion: sessionVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -204,6 +206,20 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"error": "Token generation failed"})
 		return
 	}
+
+    // Linearize successful login with account status and the durable event.
+    tx, err := h.DB.Begin(r.Context())
+    if err != nil { writeJSON(w, 503, map[string]string{"error":"Login unavailable"}); return }
+    defer tx.Rollback(r.Context())
+    var current int64
+    err=tx.QueryRow(r.Context(), "SELECT session_version FROM users WHERE id=$1 AND is_active FOR UPDATE",user.ID).Scan(&current)
+    if errors.Is(err,pgx.ErrNoRows) || (err==nil && current!=sessionVersion) {
+        writeJSON(w,401,map[string]string{"error":"Invalid credentials"}); return
+    }
+    if err!=nil { writeJSON(w,503,map[string]string{"error":"Login unavailable"}); return }
+    _,err=tx.Exec(r.Context(), `INSERT INTO integration_outbox(event_type,aggregate_kind,aggregate_id,data)
+        VALUES('user.login','user',$1,jsonb_build_object('user_id',$1::bigint,'occurred_at',clock_timestamp()))`,user.ID)
+    if err!=nil || tx.Commit(r.Context())!=nil { writeJSON(w,503,map[string]string{"error":"Login unavailable"}); return }
 
 	writeJSON(w, http.StatusOK, AuthResponse{
 		Message: "Login successful",

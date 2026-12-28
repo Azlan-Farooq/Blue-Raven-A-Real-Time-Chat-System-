@@ -4,6 +4,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
+	"chat-system/internal/bridge"
 
 	"chat-system/internal/database"
 	"chat-system/internal/handlers"
@@ -32,6 +34,14 @@ func main() {
 	defer db.Close()
 
 	log.Println("PostgreSQL connected successfully!")
+    serviceToken := os.Getenv("GO_SERVICE_TOKEN")
+    if len(serviceToken)<32 || serviceToken==jwtSecret { log.Fatal("GO_SERVICE_TOKEN must be independent and at least 32 characters") }
+    privateAddr:=os.Getenv("GO_INTERNAL_ADDR")
+    if privateAddr=="" {privateAddr="127.0.0.1:8081"}
+    private:=&http.Server{Addr:privateAddr,Handler:(&bridge.Server{DB:db,JWTSecret:jwtSecret,ServiceToken:serviceToken,SnapshotEnabled:os.Getenv("GO_SNAPSHOT_ENABLED")=="true"}).Handler(),
+        ReadHeaderTimeout:5*time.Second,ReadTimeout:12*time.Second,WriteTimeout:15*time.Second,IdleTimeout:30*time.Second}
+    go func(){log.Fatal(private.ListenAndServe())}()
+
 
 	authHandler := &handlers.AuthHandler{
 		DB:        db,
@@ -64,7 +74,7 @@ func main() {
 
 	// Protected profile endpoint
 	api.Handle("/profile", middleware.RequireAuth(
-		jwtSecret,
+		jwtSecret, db,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims := r.Context().Value(models.UserContextKey)
 
@@ -76,27 +86,27 @@ func main() {
 
 	// Protected room endpoints
 	api.Handle("/rooms", middleware.RequireAuth(
-		jwtSecret, http.HandlerFunc(roomHandler.CreateRoom),
+		jwtSecret, db, http.HandlerFunc(roomHandler.CreateRoom),
 	)).Methods("POST")
 
 	api.Handle("/rooms", middleware.RequireAuth(
-		jwtSecret, http.HandlerFunc(roomHandler.ListRooms),
+		jwtSecret, db, http.HandlerFunc(roomHandler.ListRooms),
 	)).Methods("GET")
 
 	api.Handle("/rooms/{id}", middleware.RequireAuth(
-		jwtSecret, http.HandlerFunc(roomHandler.UpdateRoom),
+		jwtSecret, db, http.HandlerFunc(roomHandler.UpdateRoom),
 	)).Methods("PUT")
 
 	api.Handle("/rooms/{id}", middleware.RequireAuth(
-		jwtSecret, http.HandlerFunc(roomHandler.DeleteRoom),
+		jwtSecret, db, http.HandlerFunc(roomHandler.DeleteRoom),
 	)).Methods("DELETE")
 
 	api.Handle("/rooms/{id}/members", middleware.RequireAuth(
-		jwtSecret, http.HandlerFunc(roomHandler.AddMember),
+		jwtSecret, db, http.HandlerFunc(roomHandler.AddMember),
 	)).Methods("POST")
 
 	api.Handle("/rooms/{id}/members/{userId}", middleware.RequireAuth(
-		jwtSecret, http.HandlerFunc(roomHandler.RemoveMember),
+		jwtSecret, db, http.HandlerFunc(roomHandler.RemoveMember),
 	)).Methods("DELETE")
 
 	router.HandleFunc("/ws", wsHandler.ServeWS).Methods("GET")
@@ -108,7 +118,8 @@ func main() {
 
 	log.Printf("Server starting on port %s", port)
 
-	if err := http.ListenAndServe(":"+port, router); err != nil {
+	public := &http.Server{Addr: ":"+port, Handler:router, ReadHeaderTimeout:5*time.Second, IdleTimeout:60*time.Second}
+	if err := public.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -16,6 +16,7 @@ type User struct {
 type Claims struct {
 	UserID   int64  `json:"user_id"`
 	Username string `json:"username"`
+	SessionVersion int64 `json:"session_version"`
 	jwt.RegisteredClaims
 }
 
